@@ -19,7 +19,13 @@ const LS_KEY = "otodoke-memo-v1";
 // アプリが今覚えている情報
 let customers = [];      // {id, ...data}
 let mode = "loading";    // "local"(読み込み完了)| "loading"
-let filter = "all";
+// 今日の配達リスト:日付ごとに { id: お客さん, status: "todo"(未配達)|"done"(完了)|"absent"(不在), at: 完了した時刻 } を並べて覚える
+const ROUTES_KEY = LS_KEY + "-routes";
+let routes = {};
+try { routes = JSON.parse(localStorage.getItem(ROUTES_KEY) || "{}") || {}; } catch (e) { routes = {}; }
+let tab = "today";       // 表示している画面:"today"(今日の配達)| "all"(顧客一覧)
+try { tab = localStorage.getItem(LS_KEY + "-tab") === "all" ? "all" : "today"; } catch (e) {}
+let reorder = false;     // 今日の配達リストを並べ替え中か
 let editingId = null;
 let detailId = null;      // 詳細画面で開いているお客さんの id(閉じているときは null)
 let undoFn = null, toastTimer = null;
@@ -158,7 +164,7 @@ async function exportBackup() {
     for (const c of customers) if (c.photoId && !photos[c.photoId]) {
       try { const rec = await getPhoto(c.photoId); if (rec?.full) photos[c.photoId] = await blobToDataURL(rec.full); } catch (e) {}
     }
-    const json = JSON.stringify({ app: "otodoke-memo", version: 2, exportedAt: new Date().toISOString(), customers, photos });
+    const json = JSON.stringify({ app: "otodoke-memo", version: 2, exportedAt: new Date().toISOString(), customers, photos, routes });
     const blob = new Blob([json], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -181,6 +187,7 @@ async function importBackup(file) {
     }
     const before = customers;
     customers = obj.customers;
+    if (obj.routes && typeof obj.routes === "object") { routes = obj.routes; saveRoutes(); }
     saveLocal(); render(); closeBackup();
     toast(`${customers.length}件を読み込みました`, () => { customers = before; saveLocal(); render(); });
   } catch (e) {
@@ -230,18 +237,22 @@ xlsPick.add("name");
 const byAddr = (a, b) => (a.address || "").localeCompare(b.address || "", "ja", { numeric: true }) || (a.name || "").localeCompare(b.name || "", "ja");
 function shownCustomers() { const q = $("#q").value.trim(); return customers.filter(c => matches(c, q)).sort(byAddr); }
 
+// 今日の配達リストの人(リストの順)
+const routeCustomers = () => todayRoute().map(x => customers.find(c => c.id === x.id)).filter(Boolean);
+const xlsTargets = () => $("#x-route").checked ? routeCustomers() : $("#x-shown").checked ? shownCustomers() : customers.slice().sort(byAddr);
 function renderXlsFields() {
   const groups = [...new Set(FIELDS.map(f => f.group))];
   $("#x-fields").innerHTML = groups.map(g => `<div class="x-group"><span class="g">${g || "基本"}</span>${
     FIELDS.filter(f => f.group === g).map(f => `<button type="button" class="chip" data-k="${f.key}" aria-pressed="${xlsPick.has(f.key)}"${f.required ? " disabled" : ""}>${f.label}</button>`).join("")
   }</div>`).join("");
-  const n = $("#x-shown").checked ? shownCustomers().length : customers.length;
+  const n = xlsTargets().length;
   $("#x-hint").textContent = `${n}人 × ${xlsPick.size}項目。項目が少ないときは用紙を何列かに分けて並べるので、1枚にたくさん入ります。`;
   try { localStorage.setItem(XLS_KEY, JSON.stringify([...xlsPick])); } catch (e) {}
 }
 function openXls() {
   $("#x-all-n").textContent = customers.length;
   $("#x-shown-n").textContent = shownCustomers().length;
+  $("#x-route-n").textContent = routeCustomers().length;
   $("#x-err").hidden = true;
   renderXlsFields();
   $("#scrim").hidden = false; $("#xls").hidden = false;
@@ -389,7 +400,7 @@ async function buildWorkbook(list, fields) {
 }
 
 async function makeXlsx() {
-  const list = $("#x-shown").checked ? shownCustomers() : customers.slice().sort(byAddr);
+  const list = xlsTargets();
   const fields = FIELDS.filter(f => xlsPick.has(f.key));
   if (!list.length) { $("#x-err").textContent = "載せるお客さんがいません。「全員」を選ぶか、検索を変えてください。"; $("#x-err").hidden = false; return; }
   $("#x-make").disabled = true; $("#x-make").textContent = "作っています…";
@@ -412,18 +423,12 @@ async function makeXlsx() {
 /* ===== 3. 画面を作る ===== */
 // このお客さんが、検索語と絞り込みに当てはまるか調べる
 function matches(c, q) {
-  if (filter === "todo" && c.lastDelivered === today()) return false;
-  if (filter === "done" && c.lastDelivered !== today()) return false;
   if (!q) return true;
   // 名前・住所・メーター・ボンベのどの項目でも探せる
   const hay = [c.name, c.address, c.meterMaker, c.meterModel, c.regMaker, c.regModel, c.regType, c.capacity, c.cylCount, ...(c.exchanges || []).flatMap(x => exItems(x).flatMap(i => [i.inNo, i.outNo]))].join(" ").toLowerCase();
   return q.toLowerCase().split(/\s+/).every(t => hay.includes(t));
 }
 
-function renderFilters() {
-  const opts = [["all", "すべて"], ["todo", "今日まだ"], ["done", "今日完了"]];
-  $("#filters").innerHTML = opts.map(([k, l]) => `<button class="chip" data-f="${esc(k)}" aria-pressed="${filter === k}">${esc(l)}</button>`).join("");
-}
 
 // 一覧の1行(名前と住所だけ。写真は詳細画面に出す)。押すと詳細画面が開く
 function row(c) {
@@ -433,7 +438,7 @@ function row(c) {
       <span class="name">${esc(c.name)}</span>
       ${c.address ? `<span class="addr">${esc(c.address)}</span>` : ""}
     </span>
-    ${done ? `<span class="status ok">今日完了</span>` : ""}
+    ${done ? `<span class="status ok">今日完了</span>` : routeItem(c.id) ? `<span class="status route">今日の配達</span>` : ""}
     <span class="chev" aria-hidden="true">›</span>
   </button>`;
 }
@@ -518,10 +523,7 @@ function detailHTML(c) {
         <span class="absent">不在 <b>${c.absent || 0}</b>回</span>
         ${done ? `<span class="status ok">今日完了</span>` : ""}
       </div>
-      <div class="d-actions">
-        <button type="button" class="btn primary" data-act="done">✓ 配達完了</button>
-        <button type="button" class="btn ghost" data-act="absent">不在</button>
-      </div>
+      ${routeBoxHTML(c)}
     </div>`;
 }
 
@@ -555,7 +557,6 @@ function renderDetail() {
 
 // 一覧全体を描き直す(データが変わるたびに呼ばれる)
 function render() {
-  renderFilters();
   const q = $("#q").value.trim();
   $("#qclear").hidden = !q;
   const t = today();
@@ -567,6 +568,8 @@ function render() {
   $("#regmakers").innerHTML = opts("regMaker");
 
   renderDetail();
+  renderTabs();
+  renderToday();
   if (mode === "loading") { $("#list").innerHTML = `<div class="empty"><strong>読み込み中…</strong></div>`; return; }
   if (!customers.length) {
     $("#list").innerHTML = `<div class="empty"><strong>まだお届け先がありません</strong><span>右下の「追加」から、お客さんの住所とメーター・ボンベの情報を登録しましょう。</span></div>`;
@@ -578,6 +581,181 @@ function render() {
   // 住所の順に並べる
   $("#list").innerHTML = `<section class="area"><h2>お客さん　${shown.length}件</h2><div class="list">${shown.sort(byAddr).map(row).join("")}</div></section>`;
 }
+
+/* ===== 3-2. 今日の配達リスト ===== */
+const todayRoute = () => routes[today()] || [];
+const routeItem = id => todayRoute().find(x => x.id === id);
+function saveRoutes() {
+  // 60日より前のリストは片付ける
+  const keep = new Date(); keep.setDate(keep.getDate() - 60);
+  const lim = keep.toISOString().slice(0, 10);
+  for (const d of Object.keys(routes)) if (d < lim || !routes[d].length) delete routes[d];
+  try { localStorage.setItem(ROUTES_KEY, JSON.stringify(routes)); } catch (e) { showNotice("今日の配達リストを保存できませんでした。端末の空き容量を確認してください。"); }
+}
+const routeSnapshot = () => JSON.parse(JSON.stringify(todayRoute()));
+function restoreRoute(snap) { routes[today()] = snap; saveRoutes(); render(); }
+function addToRoute(ids) {
+  const r = routes[today()] = todayRoute().slice();
+  for (const id of ids) if (!r.some(x => x.id === id)) r.push({ id, status: "todo" });
+  saveRoutes(); render();
+}
+function removeFromRoute(id) { routes[today()] = todayRoute().filter(x => x.id !== id); saveRoutes(); render(); }
+function setRouteItem(id, patch) { routes[today()] = todayRoute().map(x => x.id === id ? { ...x, ...patch } : x); saveRoutes(); }
+const nowHM = () => { const d = new Date(); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const fmtMD = s => { const [y, m, d] = s.split("-").map(Number); return `${m}月${d}日(${"日月火水木金土"[new Date(y, m - 1, d).getDay()]})`; };
+
+// 前回のリストで配達が終わっていない人(今日のリストにまだ入っていない人だけ)
+function carryOver() {
+  const prev = Object.keys(routes).filter(d => d < today()).sort().pop(); if (!prev) return null;
+  const ids = routes[prev].filter(x => x.status !== "done" && customers.some(c => c.id === x.id) && !routeItem(x.id)).map(x => x.id);
+  return ids.length ? { date: prev, ids } : null;
+}
+
+function renderTabs() {
+  const r = todayRoute().filter(x => customers.some(c => c.id === x.id));
+  const done = r.filter(x => x.status === "done").length;
+  $("#tab-today-n").textContent = r.length ? `${done}/${r.length}` : "";
+  $("#tab-today").setAttribute("aria-selected", String(tab === "today"));
+  $("#tab-all").setAttribute("aria-selected", String(tab === "all"));
+  $("#today").hidden = tab !== "today";
+  $("#list").hidden = tab !== "all";
+  $("#searchbar").hidden = tab !== "all";
+  $("#add").lastChild.textContent = tab === "today" ? "お客さんを選ぶ" : "追加";
+  $("#add").setAttribute("aria-label", tab === "today" ? "今日の配達に入れるお客さんを選ぶ" : "お届け先を追加");
+}
+
+// 今日の配達リストの1行
+function tRow(x, i, total) {
+  const c = customers.find(y => y.id === x.id);
+  const main = `<button type="button" class="t-main" data-act="open">
+      <span class="name">${esc(c.name)}</span>
+      ${c.address ? `<span class="addr">${esc(c.address)}</span>` : ""}
+      ${x.status === "absent" ? `<span class="flag absent">不在</span>` : x.status === "done" ? `<span class="flag done">${esc(x.at || "")} 完了</span>` : ""}
+    </button>`;
+  let btns;
+  if (reorder) btns = `<button type="button" class="t-move" data-act="up" aria-label="上へ"${i === 0 ? " disabled" : ""}>↑</button><button type="button" class="t-move" data-act="down" aria-label="下へ"${i === total - 1 ? " disabled" : ""}>↓</button><button type="button" class="t-remove" data-act="remove">外す</button>`;
+  else if (x.status === "done") btns = `<button type="button" class="t-undo" data-act="reopen">戻す</button>`;
+  else if (x.status === "absent") btns = `<button type="button" class="t-undo" data-act="reopen">戻す</button><button type="button" class="t-done" data-act="done">✓ 完了</button>`;
+  else btns = `<button type="button" class="t-absent" data-act="absent">不在</button><button type="button" class="t-done" data-act="done">✓ 完了</button>`;
+  return `<div class="trow ${x.status}" data-id="${esc(x.id)}">${x.status !== "done" ? `<span class="t-no">${i + 1}</span>` : ""}${main}<div class="t-btns">${btns}</div></div>`;
+}
+
+function renderToday() {
+  if (mode === "loading") { $("#today").innerHTML = `<div class="t-empty"><strong>読み込み中…</strong></div>`; return; }
+  const r = todayRoute().filter(x => customers.some(c => c.id === x.id));
+  const left = r.filter(x => x.status !== "done"), done = r.filter(x => x.status === "done");
+  const co = carryOver();
+  const carry = co ? `<div class="carry"><span>${fmtMD(co.date)}に配達できなかった人が <b>${co.ids.length}人</b> います</span><button type="button" data-act="carry">今日のリストに入れる</button></div>` : "";
+  const head = `<div class="t-head"><h2 class="t-date">${fmtMD(today())}の配達</h2>
+      ${r.length ? `<span class="t-prog">完了 <b>${done.length}</b> / ${r.length}人${left.length ? `・残り ${left.length}人` : "・すべて完了"}</span>` : ""}</div>
+    ${r.length ? `<div class="t-bar" aria-hidden="true"><i style="width:${Math.round(done.length / r.length * 100)}%"></i></div>
+      <div class="t-tools"><button type="button" class="t-tool" data-act="pick">＋ お客さんを選ぶ</button>${left.length > 1 || reorder ? `<button type="button" class="t-tool" data-act="reorder" aria-pressed="${reorder}">${reorder ? "並べ替えを終える" : "順番を並べ替え"}</button>` : ""}</div>` : ""}
+    ${carry}`;
+  if (!r.length) {
+    $("#today").innerHTML = head + `<div class="t-empty"><strong>今日の配達リストはまだ空です</strong><span>今日回るお客さんを選んで、リストを作りましょう。リストの上から順に「✓ 完了」を押していきます。</span>
+      <button type="button" class="btn primary" data-act="pick">お客さんを選ぶ</button></div>`;
+    return;
+  }
+  $("#today").innerHTML = head
+    + (left.length ? `<section class="t-sec"><h2>これから　${left.length}人</h2><div class="t-list">${left.map((x, i) => tRow(x, i, left.length)).join("")}</div></section>`
+      : `<div class="t-empty"><strong>今日の配達はすべて完了しました</strong><span>おつかれさまでした。</span></div>`)
+    + (done.length && !reorder ? `<section class="t-sec"><h2>完了　${done.length}人</h2><div class="t-list">${done.map((x, i) => tRow(x, i, done.length)).join("")}</div></section>` : "");
+}
+
+// 配達完了・不在・戻す(どれも「元に戻す」で取り消せる)
+async function routeDone(id) {
+  const c = customers.find(x => x.id === id); const it = routeItem(id); if (!c || !it) return;
+  const snap = routeSnapshot(), before = { ...c };
+  setRouteItem(id, { status: "done", at: nowHM(), prevLast: c.lastDelivered || "" });
+  await writeDoc({ ...c, lastDelivered: today() });
+  toast(`${c.name}さん 配達完了`, async () => { routes[today()] = snap; saveRoutes(); await writeDoc(before); });
+}
+async function routeAbsent(id) {
+  const c = customers.find(x => x.id === id); const it = routeItem(id); if (!c || !it) return;
+  const snap = routeSnapshot(), before = { ...c };
+  setRouteItem(id, { status: "absent" });
+  await writeDoc({ ...c, absent: (c.absent || 0) + 1, lastAbsent: today() });
+  toast(`${c.name}さん 不在を記録（${(c.absent || 0) + 1}回目）`, async () => { routes[today()] = snap; saveRoutes(); await writeDoc(before); });
+}
+async function routeReopen(id) {
+  const c = customers.find(x => x.id === id); const it = routeItem(id); if (!c || !it) return;
+  const snap = routeSnapshot(), before = { ...c };
+  setRouteItem(id, { status: "todo", at: "" });
+  // 完了を戻すときは、前回配達日も完了を押す前の日に戻す
+  if (it.status === "done" && c.lastDelivered === today()) await writeDoc({ ...c, lastDelivered: it.prevLast || "" }); else render();
+  toast(`${c.name}さんを未配達に戻しました`, async () => { routes[today()] = snap; saveRoutes(); await writeDoc(before); });
+}
+function moveInRoute(id, dir) {
+  const r = todayRoute().slice();
+  const left = r.filter(x => x.status !== "done");
+  const i = left.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= left.length) return;
+  [left[i], left[j]] = [left[j], left[i]];
+  routes[today()] = [...left, ...r.filter(x => x.status === "done")];
+  saveRoutes(); render();
+}
+
+$("#today").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-act]"); if (!btn) return;
+  const act = btn.dataset.act, id = btn.closest(".trow")?.dataset.id;
+  if (act === "pick") return openPick();
+  if (act === "reorder") { reorder = !reorder; return renderToday(); }
+  if (act === "carry") {
+    const co = carryOver(); if (!co) return;
+    const snap = routeSnapshot(); addToRoute(co.ids);
+    return toast(`${co.ids.length}人を今日のリストに入れました`, () => restoreRoute(snap));
+  }
+  if (!id) return;
+  if (act === "open") return openDetail(id);
+  if (act === "done") return routeDone(id);
+  if (act === "absent") return routeAbsent(id);
+  if (act === "reopen") return routeReopen(id);
+  if (act === "up") return moveInRoute(id, -1);
+  if (act === "down") return moveInRoute(id, 1);
+  if (act === "remove") { const snap = routeSnapshot(); const c = customers.find(x => x.id === id); removeFromRoute(id); return toast(`${c?.name || ""}さんを今日の配達から外しました`, () => restoreRoute(snap)); }
+});
+
+// 画面の切り替え
+function setTab(t) { tab = t; reorder = false; try { localStorage.setItem(LS_KEY + "-tab", t); } catch (e) {} render(); window.scrollTo(0, 0); }
+$("#tab-today").addEventListener("click", () => setTab("today"));
+$("#tab-all").addEventListener("click", () => setTab("all"));
+
+// 詳細画面の「今日の配達」の欄
+function routeBoxHTML(c) {
+  const it = routeItem(c.id);
+  if (!it) return `<div class="d-route"><span>今日の配達リストに入っていません</span><button type="button" class="btn primary" data-act="route-add">＋ 今日の配達に入れる</button></div>`;
+  const st = it.status === "done" ? `完了(${esc(it.at || "")})` : it.status === "absent" ? "不在" : "未配達";
+  return `<div class="d-route"><span>今日の配達:<b>${st}</b></span><button type="button" class="btn ghost" data-act="route-remove">リストから外す</button></div>`;
+}
+
+/* ===== 3-3. 今日の配達に入れるお客さんを選ぶ画面 ===== */
+let pickSel = new Set();
+function renderPick() {
+  const q = $("#pick-q").value.trim().toLowerCase();
+  const list = customers.slice().sort(byAddr).filter(c => !q || q.split(/\s+/).every(t => [c.name, c.address].join(" ").toLowerCase().includes(t)));
+  $("#pick-list").innerHTML = list.length ? list.map(c => {
+    const inR = !!routeItem(c.id);
+    return `<label class="pick-row${inR ? " in" : ""}"><input type="checkbox" data-id="${esc(c.id)}"${inR || pickSel.has(c.id) ? " checked" : ""}${inR ? " disabled" : ""}>
+      <span class="who"><b>${esc(c.name)}</b>${c.address ? `<span>${esc(c.address)}</span>` : ""}</span>${inR ? `<span class="tag-in">入れ済み</span>` : ""}</label>`;
+  }).join("") : `<p class="b-text">見つかりませんでした。</p>`;
+  $("#pick-add").disabled = !pickSel.size;
+  $("#pick-add").textContent = pickSel.size ? `${pickSel.size}人を今日の配達に入れる` : "選んだ人を入れる";
+}
+function openPick() {
+  if (!customers.length) return toast("先に「顧客一覧」でお客さんを登録してください");
+  pickSel = new Set(); $("#pick-q").value = ""; renderPick();
+  $("#scrim").hidden = false; $("#pick").hidden = false;
+}
+function closePick() { $("#pick").hidden = true; if ($("#sheet").hidden && $("#backup").hidden && $("#xls").hidden && $("#exch").hidden) $("#scrim").hidden = true; }
+$("#pick-q").addEventListener("input", renderPick);
+$("#pick-list").addEventListener("change", e => { const cb = e.target.closest("input[data-id]"); if (!cb) return; cb.checked ? pickSel.add(cb.dataset.id) : pickSel.delete(cb.dataset.id); renderPick(); });
+$("#pick-close").addEventListener("click", closePick);
+$("#pick-add").addEventListener("click", () => {
+  // 選んだ人は住所の順に、リストの最後に入れる
+  const ids = customers.filter(c => pickSel.has(c.id)).sort(byAddr).map(c => c.id);
+  const snap = routeSnapshot(); addToRoute(ids); closePick();
+  toast(`${ids.length}人を今日の配達に入れました`, () => restoreRoute(snap));
+});
 
 /* ===== 4. ボタンを押したときの動き ===== */
 // 画面下にお知らせを5秒間出す
@@ -610,14 +788,8 @@ $("#detail").addEventListener("click", async e => {
   const c = customers.find(x => x.id === detailId); if (!c) return;
   const before = { ...c };
   if (btn.dataset.act === "edit") return openSheet(c);
-  if (btn.dataset.act === "done") {
-    await writeDoc({ ...c, lastDelivered: today() });
-    toast(`${c.name}さん 配達完了`, () => writeDoc(before));
-  }
-  if (btn.dataset.act === "absent") {
-    await writeDoc({ ...c, absent: (c.absent || 0) + 1, lastAbsent: today() });
-    toast(`${c.name}さん 不在を記録（${(c.absent || 0) + 1}回目）`, () => writeDoc(before));
-  }
+  if (btn.dataset.act === "route-add") { addToRoute([c.id]); toast(`${c.name}さんを今日の配達に入れました`, () => removeFromRoute(c.id)); }
+  if (btn.dataset.act === "route-remove") { const snap = routeSnapshot(); removeFromRoute(c.id); toast(`${c.name}さんを今日の配達から外しました`, () => restoreRoute(snap)); }
 });
 // 大きな写真を押したら閉じる
 $("#viewer").addEventListener("click", () => { $("#viewer").hidden = true; });
@@ -626,8 +798,8 @@ $("#viewer").addEventListener("click", () => { $("#viewer").hidden = true; });
 window.addEventListener("popstate", () => {
   if (!$("#viewer").hidden) { $("#viewer").hidden = true; if (detailId) { try { history.pushState({ detail: detailId }, ""); } catch (e) {} } return; }
   // 入力画面やバックアップ画面が開いていたら、それだけを閉じる
-  if (!$("#sheet").hidden || !$("#backup").hidden || !$("#xls").hidden || !$("#exch").hidden) {
-    closeSheet(); closeBackup(); closeXls(); closeExch();
+  if (!$("#sheet").hidden || !$("#backup").hidden || !$("#xls").hidden || !$("#exch").hidden || !$("#pick").hidden) {
+    closeSheet(); closeBackup(); closeXls(); closeExch(); closePick();
     if (detailId) { try { history.pushState({ detail: detailId }, ""); } catch (e) {} }
     return;
   }
@@ -635,7 +807,6 @@ window.addEventListener("popstate", () => {
 });
 
 // 絞り込みボタンと検索欄
-$("#filters").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; filter = b.dataset.f; render(); });
 $("#q").addEventListener("input", render);
 $("#qclear").addEventListener("click", () => { $("#q").value = ""; render(); $("#q").focus(); });
 
@@ -756,10 +927,14 @@ $("#exch-form").addEventListener("submit", async e => {
     // 前回配達日をこの日にする(より新しい日のときだけ)
     if (!c.lastDelivered || date >= c.lastDelivered) next.lastDelivered = date;
   }
+  // 今日の交換を新しく記録したら、今日の配達リストでも完了にする
+  const rIt = !exchEditId && date === today() ? routeItem(c.id) : null;
+  const routeSnap = routeSnapshot();
+  if (rIt && rIt.status !== "done") setRouteItem(c.id, { status: "done", at: nowHM(), prevLast: c.lastDelivered || "" });
   await writeDoc(next);
   const wasEdit = !!exchEditId;
   closeExch();
-  toast(wasEdit ? "交換の記録を直しました" : `${c.name}さん ${items.length}本の交換を記録(${fmtDay(date)})`, () => writeDoc(before));
+  toast(wasEdit ? "交換の記録を直しました" : `${c.name}さん ${items.length}本の交換を記録(${fmtDay(date)})${rIt && rIt.status !== "done" ? "・配達完了" : ""}`, async () => { routes[today()] = routeSnap; saveRoutes(); await writeDoc(before); });
 });
 
 // 記録の削除(押し間違い防止のため2回押しで削除)
@@ -778,6 +953,7 @@ $("#x-close").addEventListener("click", closeXls);
 $("#x-make").addEventListener("click", makeXlsx);
 $("#x-all").addEventListener("change", renderXlsFields);
 $("#x-shown").addEventListener("change", renderXlsFields);
+$("#x-route").addEventListener("change", renderXlsFields);
 $("#x-fields").addEventListener("click", e => {
   const b = e.target.closest(".chip[data-k]"); if (!b || b.disabled) return;
   const k = b.dataset.k; xlsPick.has(k) ? xlsPick.delete(k) : xlsPick.add(k); renderXlsFields();
@@ -790,9 +966,9 @@ $("#menu").addEventListener("click", openBackup);
 $("#b-close").addEventListener("click", closeBackup);
 $("#b-export").addEventListener("click", exportBackup);
 $("#b-import").addEventListener("change", e => { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ""; });
-$("#add").addEventListener("click", () => openSheet(null));
+$("#add").addEventListener("click", () => tab === "today" ? openPick() : openSheet(null));
 $("#f-cancel").addEventListener("click", closeSheet);
-$("#scrim").addEventListener("click", () => { closeSheet(); closeBackup(); closeXls(); closeExch(); });
+$("#scrim").addEventListener("click", () => { closeSheet(); closeBackup(); closeXls(); closeExch(); closePick(); });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("#viewer").hidden) { $("#viewer").hidden = true; return; }
@@ -800,6 +976,7 @@ document.addEventListener("keydown", e => {
   if (!$("#backup").hidden) return closeBackup();
   if (!$("#xls").hidden) return closeXls();
   if (!$("#exch").hidden) return closeExch();
+  if (!$("#pick").hidden) return closePick();
   closeDetail();
 });
 

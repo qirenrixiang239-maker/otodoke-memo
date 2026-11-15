@@ -35,19 +35,26 @@
     </div>
   </header>
 
-  <!-- 検索欄と絞り込みボタン(スクロールしても上に固定される) -->
-  <div class="searchbar">
+  <!-- 「今日の配達」と「顧客一覧」の切り替え -->
+  <nav class="tabs" role="tablist" aria-label="画面の切り替え">
+    <button type="button" role="tab" id="tab-today" data-tab="today">今日の配達 <span class="tab-n" id="tab-today-n"></span></button>
+    <button type="button" role="tab" id="tab-all" data-tab="all">顧客一覧</button>
+  </nav>
+
+  <!-- 検索欄(顧客一覧のときだけ出す。スクロールしても上に固定される) -->
+  <div class="searchbar" id="searchbar">
     <div class="search">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="q" type="search" placeholder="名前・住所・番号で探す" autocomplete="off" aria-label="検索">
       <button class="clear" id="qclear" hidden>クリア</button>
     </div>
-    <div class="chips" id="filters" role="group" aria-label="絞り込み"></div>
   </div>
 
   <div id="notice"></div>
-  <!-- お客さんのカードがここに並ぶ(中身は app.js が作る) -->
-  <main id="list"></main>
+  <!-- 今日の配達リスト(中身は app.js が作る) -->
+  <main id="today"></main>
+  <!-- 顧客一覧(中身は app.js が作る) -->
+  <main id="list" hidden></main>
 </div>
 
 <!-- ▼ お客さんの詳細画面(名前を押すと開く)。普段は hidden で隠れている -->
@@ -161,7 +168,8 @@
       <span class="lab">載せるお客さん</span>
       <div class="opts">
         <label class="opt"><input type="radio" name="x-target" id="x-all" value="all" checked> 全員（<span id="x-all-n">0</span>人）</label>
-        <label class="opt"><input type="radio" name="x-target" id="x-shown" value="shown"> 今の一覧に出ている人（<span id="x-shown-n">0</span>人）</label>
+        <label class="opt"><input type="radio" name="x-target" id="x-shown" value="shown"> 顧客一覧で検索して出ている人（<span id="x-shown-n">0</span>人）</label>
+        <label class="opt"><input type="radio" name="x-target" id="x-route" value="route"> 今日の配達リストの人（<span id="x-route-n">0</span>人）</label>
       </div>
     </div>
     <div class="field">
@@ -212,6 +220,24 @@
       <button type="button" class="btn danger" id="e-del">この記録を削除</button>
     </div>
   </form>
+</div>
+
+<!-- ▼ 今日の配達に入れるお客さんを選ぶ画面。普段は hidden で隠れている -->
+<div class="sheet" id="pick" hidden role="dialog" aria-modal="true" aria-labelledby="pick-title">
+  <div class="sheet-in">
+    <div class="grab"></div>
+    <h3 id="pick-title">今日の配達に入れるお客さん</h3>
+    <div class="search">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="pick-q" type="search" placeholder="名前・住所で探す" autocomplete="off" aria-label="お客さんを探す">
+    </div>
+    <!-- お客さんのチェック欄は app.js が作る -->
+    <div class="pick-list" id="pick-list"></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn ghost" id="pick-close">閉じる</button>
+      <button type="button" class="btn primary" id="pick-add" disabled>選んだ人を入れる</button>
+    </div>
+  </div>
 </div>
 
 <!-- ▼ 写真を画面いっぱいに表示する。押すと閉じる -->
