@@ -105,10 +105,10 @@
 
     <!-- 調整器の情報 -->
     <div class="group-title">調整器</div>
-    <div class="field"><label for="f-regmaker">会社名</label><input id="f-regmaker" list="regmakers" placeholder="例：〇〇製作所" autocomplete="off"></div>
-    <datalist id="regmakers"></datalist>
+    <!-- 会社名と型式は選択肢から選ぶ(選択肢は app.js の先頭の CHOICES で決めている) -->
+    <div class="field"><label for="f-regmaker">会社名</label><select id="f-regmaker"></select></div>
     <div class="two">
-      <div class="field"><label for="f-regmodel">型式</label><input id="f-regmodel" placeholder="例：R-10K" autocomplete="off" autocapitalize="characters"></div>
+      <div class="field"><label for="f-regmodel">型式</label><select id="f-regmodel"></select></div>
       <!-- 型は N型 か F型 から選ぶ -->
       <div class="field"><label for="f-regtype">型</label>
         <select id="f-regtype"><option value="">未選択</option><option value="N型">N型</option><option value="F型">F型</option></select>

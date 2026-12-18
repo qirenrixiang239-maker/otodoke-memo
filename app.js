@@ -16,6 +16,8 @@
 const CHOICES = {
   "f-maker": ["東洋計器", "ヤザキ"],      // メーターの会社名
   "f-model": ["SY25MT", "SY25MT1"],       // メーターの型式
+  "f-regmaker": ["シンコー"],              // 調整器の会社名
+  "f-regmodel": ["RH8F", "RH8N", "RH8B"],  // 調整器の型式
 };
 // 選択式の入力欄に値を入れる。選択肢にない以前の値は「(以前の値)」として残し、保存で消えないようにする
 function setSelect(id, value) {
@@ -94,8 +96,8 @@ function showNotice(msg) { $("#notice").innerHTML = msg ? `<div class="notice">$
 
 // 初めて起動したときだけ入れる見本データ(「(例)」付き。不要なら削除してOK)
 const EXAMPLES = [
-  { id: "ex1", name: "（例）田中", address: "岩村田1234", meterMaker: "東洋計器", meterModel: "SY25MT", meterPitch: "130", meterExpiry: "2031-03", regMaker: "（例）サンプル製作所", regModel: "R-10K", regType: "N型", regExpiry: "2027-02", capacity: "50kg", cylCount: "2本", absent: 0, lastDelivered: "" },
-  { id: "ex2", name: "（例）佐藤", address: "岩村田2051", meterMaker: "ヤザキ", meterModel: "SY25MT1", meterPitch: "90", meterExpiry: "2026-09", regMaker: "（例）サンプル製作所", regModel: "R-5K", regType: "F型", regExpiry: "2033-11", capacity: "20kg", cylCount: "1本", absent: 0, lastDelivered: "" },
+  { id: "ex1", name: "（例）田中", address: "岩村田1234", meterMaker: "東洋計器", meterModel: "SY25MT", meterPitch: "130", meterExpiry: "2031-03", regMaker: "シンコー", regModel: "RH8F", regType: "N型", regExpiry: "2027-02", capacity: "50kg", cylCount: "2本", absent: 0, lastDelivered: "" },
+  { id: "ex2", name: "（例）佐藤", address: "岩村田2051", meterMaker: "ヤザキ", meterModel: "SY25MT1", meterPitch: "90", meterExpiry: "2026-09", regMaker: "シンコー", regModel: "RH8N", regType: "F型", regExpiry: "2033-11", capacity: "20kg", cylCount: "1本", absent: 0, lastDelivered: "" },
 ];
 
 // アプリ起動時の処理:端末の中からデータを読み込む
@@ -580,8 +582,6 @@ function render() {
   const doneN = customers.filter(c => c.lastDelivered === t).length;
   $("#stats").innerHTML = mode === "loading" ? "読み込み中…" : `登録 <b>${customers.length}</b>件 · 今日完了 <b>${doneN}</b>件`;
   // 一度入力したメーターの会社名を、入力画面の候補にする
-  const opts = key => [...new Set(customers.map(c => c[key]).filter(Boolean))].map(a => `<option value="${esc(a)}">`).join("");
-  $("#regmakers").innerHTML = opts("regMaker");
 
   renderDetail();
   renderTabs();
@@ -867,8 +867,8 @@ function openSheet(c) {
   setSelect("f-model", c?.meterModel);
   $("#f-pitch").value = c?.meterPitch || "";
   $("#f-meterexp").value = c?.meterExpiry || "";
-  $("#f-regmaker").value = c?.regMaker || "";
-  $("#f-regmodel").value = c?.regModel || "";
+  setSelect("f-regmaker", c?.regMaker);
+  setSelect("f-regmodel", c?.regModel);
   $("#f-regtype").value = c?.regType || "";
   $("#f-regexp").value = c?.regExpiry || "";
   // 以前に選択肢以外の容量(30kg など)が入っていた人は、消えないようにその値も選べるようにしておく
@@ -1009,8 +1009,8 @@ $("#form").addEventListener("submit", async e => {
     meterModel: $("#f-model").value,
     meterPitch: $("#f-pitch").value,
     meterExpiry,
-    regMaker: $("#f-regmaker").value.trim(),
-    regModel: $("#f-regmodel").value.trim(),
+    regMaker: $("#f-regmaker").value,
+    regModel: $("#f-regmodel").value,
     regType: $("#f-regtype").value,
     regExpiry,
     capacity: $("#f-cap").value,
