@@ -12,6 +12,23 @@
 
 /* ===== 1. 準備 ===== */
 
+// ▼ 選択肢の一覧。選択肢を増やすときは、ここに "…" を足すだけでよい
+const CHOICES = {
+  "f-maker": ["東洋計器", "ヤザキ"],      // メーターの会社名
+  "f-model": ["SY25MT", "SY25MT1"],       // メーターの型式
+};
+// 選択式の入力欄に値を入れる。選択肢にない以前の値は「(以前の値)」として残し、保存で消えないようにする
+function setSelect(id, value) {
+  const el = $("#" + id);
+  if (CHOICES[id] && !el.dataset.built) {
+    el.innerHTML = `<option value="">未選択</option>` + CHOICES[id].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    el.dataset.built = "1";
+  }
+  el.querySelectorAll("option.old").forEach(o => o.remove());
+  if (value && ![...el.options].some(o => o.value === value)) el.insertAdjacentHTML("beforeend", `<option class="old" value="${esc(value)}">${esc(value)}(以前の値)</option>`);
+  el.value = value || "";
+}
+
 // 期限が「あと何か月」になったら黄色で知らせるか
 const EXPIRY_SOON_MONTHS = 6;
 const LS_KEY = "otodoke-memo-v1";
@@ -77,8 +94,8 @@ function showNotice(msg) { $("#notice").innerHTML = msg ? `<div class="notice">$
 
 // 初めて起動したときだけ入れる見本データ(「(例)」付き。不要なら削除してOK)
 const EXAMPLES = [
-  { id: "ex1", name: "（例）田中", address: "岩村田1234", meterMaker: "（例）サンプル計器", meterModel: "NB4-X", meterPitch: "130", meterExpiry: "2031-03", regMaker: "（例）サンプル製作所", regModel: "R-10K", regType: "N型", regExpiry: "2027-02", capacity: "50kg", cylCount: "2本", absent: 0, lastDelivered: "" },
-  { id: "ex2", name: "（例）佐藤", address: "岩村田2051", meterMaker: "（例）サンプル計器", meterModel: "NB6-Y", meterPitch: "90", meterExpiry: "2026-09", regMaker: "（例）サンプル製作所", regModel: "R-5K", regType: "F型", regExpiry: "2033-11", capacity: "20kg", cylCount: "1本", absent: 0, lastDelivered: "" },
+  { id: "ex1", name: "（例）田中", address: "岩村田1234", meterMaker: "東洋計器", meterModel: "SY25MT", meterPitch: "130", meterExpiry: "2031-03", regMaker: "（例）サンプル製作所", regModel: "R-10K", regType: "N型", regExpiry: "2027-02", capacity: "50kg", cylCount: "2本", absent: 0, lastDelivered: "" },
+  { id: "ex2", name: "（例）佐藤", address: "岩村田2051", meterMaker: "ヤザキ", meterModel: "SY25MT1", meterPitch: "90", meterExpiry: "2026-09", regMaker: "（例）サンプル製作所", regModel: "R-5K", regType: "F型", regExpiry: "2033-11", capacity: "20kg", cylCount: "1本", absent: 0, lastDelivered: "" },
 ];
 
 // アプリ起動時の処理:端末の中からデータを読み込む
@@ -564,7 +581,6 @@ function render() {
   $("#stats").innerHTML = mode === "loading" ? "読み込み中…" : `登録 <b>${customers.length}</b>件 · 今日完了 <b>${doneN}</b>件`;
   // 一度入力したメーターの会社名を、入力画面の候補にする
   const opts = key => [...new Set(customers.map(c => c[key]).filter(Boolean))].map(a => `<option value="${esc(a)}">`).join("");
-  $("#makers").innerHTML = opts("meterMaker");
   $("#regmakers").innerHTML = opts("regMaker");
 
   renderDetail();
@@ -847,8 +863,8 @@ function openSheet(c) {
   $("#sheet-title").textContent = c ? "お届け先を編集" : "お届け先を追加";
   $("#f-name").value = c?.name || "";
   $("#f-addr").value = c?.address || "";
-  $("#f-maker").value = c?.meterMaker || "";
-  $("#f-model").value = c?.meterModel || "";
+  setSelect("f-maker", c?.meterMaker);
+  setSelect("f-model", c?.meterModel);
   $("#f-pitch").value = c?.meterPitch || "";
   $("#f-meterexp").value = c?.meterExpiry || "";
   $("#f-regmaker").value = c?.regMaker || "";
@@ -856,11 +872,7 @@ function openSheet(c) {
   $("#f-regtype").value = c?.regType || "";
   $("#f-regexp").value = c?.regExpiry || "";
   // 以前に選択肢以外の容量(30kg など)が入っていた人は、消えないようにその値も選べるようにしておく
-  $("#f-cap").querySelectorAll("option.old").forEach(o => o.remove());
-  if (c?.capacity && ![...$("#f-cap").options].some(o => o.value === c.capacity)) {
-    $("#f-cap").insertAdjacentHTML("beforeend", `<option class="old" value="${esc(c.capacity)}">${esc(c.capacity)}(以前の値)</option>`);
-  }
-  $("#f-cap").value = c?.capacity || "";
+  setSelect("f-cap", c?.capacity);
   $("#f-cylcount").value = c?.cylCount || "";
   pendingPhoto = undefined;
   showFormPhoto(null);
@@ -993,8 +1005,8 @@ $("#form").addEventListener("submit", async e => {
     id: editingId || newId(),
     name,
     address: $("#f-addr").value.trim(),
-    meterMaker: $("#f-maker").value.trim(),
-    meterModel: $("#f-model").value.trim(),
+    meterMaker: $("#f-maker").value,
+    meterModel: $("#f-model").value,
     meterPitch: $("#f-pitch").value,
     meterExpiry,
     regMaker: $("#f-regmaker").value.trim(),

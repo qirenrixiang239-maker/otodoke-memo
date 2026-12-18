@@ -89,11 +89,10 @@
 
     <!-- メーターの情報 -->
     <div class="group-title">メーター</div>
-    <div class="field"><label for="f-maker">会社名</label><input id="f-maker" list="makers" placeholder="例：〇〇計器" autocomplete="off"></div>
-    <!-- 一度入力した会社名は、次から候補に出る(中身は app.js が入れる) -->
-    <datalist id="makers"></datalist>
+    <!-- 会社名と型式は選択肢から選ぶ(選択肢は app.js の先頭の CHOICES で決めている) -->
+    <div class="field"><label for="f-maker">会社名</label><select id="f-maker"></select></div>
     <div class="two">
-      <div class="field"><label for="f-model">型式</label><input id="f-model" placeholder="例：NB4-X" autocomplete="off" autocapitalize="characters"></div>
+      <div class="field"><label for="f-model">型式</label><select id="f-model"></select></div>
       <!-- ピッチは 90 か 130 から選ぶ -->
       <div class="field"><label for="f-pitch">ピッチ</label>
         <select id="f-pitch"><option value="">未選択</option><option value="90">90</option><option value="130">130</option></select>
