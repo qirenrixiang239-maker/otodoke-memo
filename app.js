@@ -385,7 +385,7 @@ async function buildWorkbook(list, fields) {
     horizontalCentered: true, printTitlesRow: "1:2",
     margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.5, header: 0.25, footer: 0.25 },
   };
-  ws.headerFooter = { oddHeader: `&L&10お客さん一覧&R&10${today().replace(/-/g, "/")}　${list.length}人`, oddFooter: "&C&10&P / &N ページ" };
+  ws.headerFooter = { oddHeader: `&L&10お客さん一覧&R&10 ${today().replace(/-/g, "/")}　${list.length}人`, oddFooter: "&C&10&P / &N ページ" };
 
   /* --- 2枚目:データ(1行1人。Excel で並べ替えや絞り込みに使う) --- */
   const ds = wb.addWorksheet("データ", { views: [{ state: "frozen", ySplit: 1 }] });
