@@ -259,6 +259,34 @@ function shownCustomers() { const q = $("#q").value.trim(); return customers.fil
 // 今日の配達リストの人(リストの順)
 const routeCustomers = () => todayRoute().map(x => customers.find(c => c.id === x.id)).filter(Boolean);
 const xlsTargets = () => $("#x-route").checked ? routeCustomers() : $("#x-shown").checked ? shownCustomers() : customers.slice().sort(byAddr);
+// ボンベ交換の履歴の期間。{ from, to, label } を返す(すべての期間は from・to が空)。
+// 日付の並びがおかしいときは null を返す
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const monthRange = off => { const n = new Date(); const a = new Date(n.getFullYear(), n.getMonth() + off, 1), z = new Date(n.getFullYear(), n.getMonth() + off + 1, 0); return { from: ymd(a), to: ymd(z), m: a.getMonth() + 1 }; };
+function xlsPeriod() {
+  const sl = d => d.replace(/-/g, "/");
+  if ($("#x-p-this").checked) { const r = monthRange(0); return { ...r, label: `${sl(r.from)}〜${sl(r.to)}` }; }
+  if ($("#x-p-last").checked) { const r = monthRange(-1); return { ...r, label: `${sl(r.from)}〜${sl(r.to)}` }; }
+  if ($("#x-p-range").checked) {
+    const from = $("#x-from").value, to = $("#x-to").value;
+    if (from && to && from > to) return null;
+    return { from, to, label: from || to ? `${from ? sl(from) : ""}〜${to ? sl(to) : ""}` : "" };
+  }
+  return { from: "", to: "", label: "" };
+}
+const inPeriod = (date, pd) => (!pd.from || date >= pd.from) && (!pd.to || date <= pd.to);
+function renderXlsPeriod() {
+  $("#x-p-this-l").textContent = `${monthRange(0).m}月`;
+  $("#x-p-last-l").textContent = `${monthRange(-1).m}月`;
+  $("#x-range").hidden = !$("#x-p-range").checked;
+  const pd = xlsPeriod();
+  if (!pd) { $("#x-p-hint").textContent = "「いつから」が「いつまで」より後になっています。日付を直してください。"; return; }
+  const recs = xlsTargets().flatMap(c => (c.exchanges || []).filter(x => inPeriod(x.date, pd)));
+  const cyl = recs.reduce((n, x) => n + exItems(x).length, 0);
+  $("#x-p-hint").textContent = recs.length ? `この期間の交換の記録:${recs.length}件(ボンベ${cyl}本)` : "この期間の交換の記録はありません(交換履歴のシートは作られません)";
+  try { localStorage.setItem(LS_KEY + "-xlsPeriod", JSON.stringify({ p: document.querySelector("input[name=x-period]:checked").value, from: $("#x-from").value, to: $("#x-to").value })); } catch (e) {}
+}
+
 function renderXlsFields() {
   const groups = [...new Set(FIELDS.map(f => f.group))];
   $("#x-fields").innerHTML = groups.map(g => `<div class="x-group"><span class="g">${g || "基本"}</span>${
@@ -267,8 +295,15 @@ function renderXlsFields() {
   const n = xlsTargets().length;
   $("#x-hint").textContent = `${n}人 × ${xlsPick.size}項目。項目が少ないときは用紙を何列かに分けて並べるので、1枚にたくさん入ります。`;
   try { localStorage.setItem(XLS_KEY, JSON.stringify([...xlsPick])); } catch (e) {}
+  renderXlsPeriod();
 }
 function openXls() {
+  // 前回選んだ期間を戻す(期間の指定がまだなら、今月の1日から今日までを入れておく)
+  try {
+    const sv = JSON.parse(localStorage.getItem(LS_KEY + "-xlsPeriod") || "null");
+    if (sv) { const r = $("#x-p-" + sv.p); if (r) r.checked = true; $("#x-from").value = sv.from || ""; $("#x-to").value = sv.to || ""; }
+  } catch (e) {}
+  if (!$("#x-from").value && !$("#x-to").value) { $("#x-from").value = monthRange(0).from; $("#x-to").value = today(); }
   $("#x-all-n").textContent = customers.length;
   $("#x-shown-n").textContent = shownCustomers().length;
   $("#x-route-n").textContent = routeCustomers().length;
@@ -296,7 +331,8 @@ function cellValue(c, f) {
 // 文字の見た目の幅(全角は2、半角は1)
 const textWidth = s => [...String(s)].reduce((n, ch) => n + (ch.charCodeAt(0) > 0xff ? 2 : 1), 0);
 
-async function buildWorkbook(list, fields) {
+async function buildWorkbook(list, fields, period) {
+  period = period || { from: "", to: "", label: "" };
   await loadExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = "お届け先メモ";
@@ -399,7 +435,7 @@ async function buildWorkbook(list, fields) {
     margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.25, footer: 0.25 } };
   ds.headerFooter = { oddFooter: "&C&10&P / &N ページ" };
   /* --- 3枚目:ボンベ交換の履歴(記録がある場合だけ) --- */
-  const ex = list.flatMap(c => (c.exchanges || []).map(x => ({ c, x }))).sort((a, b) => b.x.date.localeCompare(a.x.date) || byAddr(a.c, b.c));
+  const ex = list.flatMap(c => (c.exchanges || []).filter(x => inPeriod(x.date, period)).map(x => ({ c, x }))).sort((a, b) => b.x.date.localeCompare(a.x.date) || byAddr(a.c, b.c));
   if (ex.length) {
     const xs = wb.addWorksheet("交換履歴", { views: [{ state: "frozen", ySplit: 1 }] });
     xs.addRow(["交換した日", "名前", "住所", "本目", "入り(古い)", "出(新しい)"]);
@@ -411,7 +447,7 @@ async function buildWorkbook(list, fields) {
     xs.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 6 } };
     xs.pageSetup = { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:1",
       margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.25, footer: 0.25 } };
-    xs.headerFooter = { oddHeader: "&L&10ボンベ交換の履歴", oddFooter: "&C&10&P / &N ページ" };
+    xs.headerFooter = { oddHeader: `&L&10ボンベ交換の履歴${period.label ? "　" + period.label : ""}`, oddFooter: "&C&10&P / &N ページ" };
   }
   wb.views = [{ activeTab: 0 }];             // 開いたときは「印刷用」のシートを表示
 
@@ -422,9 +458,11 @@ async function makeXlsx() {
   const list = xlsTargets();
   const fields = FIELDS.filter(f => xlsPick.has(f.key));
   if (!list.length) { $("#x-err").textContent = "載せるお客さんがいません。「全員」を選ぶか、検索を変えてください。"; $("#x-err").hidden = false; return; }
+  const period = xlsPeriod();
+  if (!period) { $("#x-err").textContent = "交換履歴の期間で、「いつから」が「いつまで」より後になっています。日付を直してください。"; $("#x-err").hidden = false; return; }
   $("#x-make").disabled = true; $("#x-make").textContent = "作っています…";
   try {
-    const { buffer, layout } = await buildWorkbook(list, fields);
+    const { buffer, layout } = await buildWorkbook(list, fields, period);
     const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -966,6 +1004,9 @@ $("#x-make").addEventListener("click", makeXlsx);
 $("#x-all").addEventListener("change", renderXlsFields);
 $("#x-shown").addEventListener("change", renderXlsFields);
 $("#x-route").addEventListener("change", renderXlsFields);
+document.querySelectorAll("input[name=x-period]").forEach(r => r.addEventListener("change", renderXlsPeriod));
+$("#x-from").addEventListener("change", renderXlsPeriod);
+$("#x-to").addEventListener("change", renderXlsPeriod);
 $("#x-fields").addEventListener("click", e => {
   const b = e.target.closest(".chip[data-k]"); if (!b || b.disabled) return;
   const k = b.dataset.k; xlsPick.has(k) ? xlsPick.delete(k) : xlsPick.add(k); renderXlsFields();

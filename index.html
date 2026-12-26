@@ -180,6 +180,21 @@
         <button type="button" class="chip" id="x-min-fields">名前だけにする</button>
       </div>
     </div>
+    <!-- ボンベ交換の履歴(交換履歴のシート)に載せる期間 -->
+    <div class="field">
+      <span class="lab">ボンベ交換の履歴の期間</span>
+      <div class="opts">
+        <label class="opt"><input type="radio" name="x-period" id="x-p-all" value="all" checked> すべての期間</label>
+        <label class="opt"><input type="radio" name="x-period" id="x-p-this" value="this"> 今月（<span id="x-p-this-l"></span>）</label>
+        <label class="opt"><input type="radio" name="x-period" id="x-p-last" value="last"> 先月（<span id="x-p-last-l"></span>）</label>
+        <label class="opt"><input type="radio" name="x-period" id="x-p-range" value="range"> 期間を指定する</label>
+      </div>
+      <div class="two" id="x-range" hidden>
+        <div class="field"><label for="x-from">いつから</label><input id="x-from" type="date"></div>
+        <div class="field"><label for="x-to">いつまで</label><input id="x-to" type="date"></div>
+      </div>
+      <p class="b-text small" id="x-p-hint"></p>
+    </div>
     <p class="b-text" id="x-hint"></p>
     <div class="err" id="x-err" hidden></div>
     <div class="sheet-actions">
